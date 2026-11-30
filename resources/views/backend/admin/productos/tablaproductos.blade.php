@@ -11,7 +11,7 @@
                             <th>Nombre</th>
                             <th style="width: 130px; white-space: nowrap" class="text-center">Activo</th>
                             <th style="width: 100px; white-space: nowrap" class="text-right">Precio</th>
-                            <th style="width: 120px; white-space: nowrap" class="text-center">Imagen</th>
+                            <th style="width: 160px; white-space: nowrap" class="text-center">Imagen</th>
                             <th style="width: 230px; white-space: nowrap">Opciones</th>
                         </tr>
                         </thead>
@@ -33,7 +33,7 @@
 
                                 <td class="text-center">
                                     @if($dato->utiliza_imagen == 1)
-                                    <img alt="Imagenes" src="{{ url('storage/imagenes/'.$dato->imagen) }}" style="width: 90px; height: 90px; object-fit: cover; border-radius: 6px" />
+                                    <img alt="Imagenes" src="{{ url('storage/imagenes/'.$dato->imagen) }}" style="width: 135px; height: 90px; object-fit: contain; background: #f4f4f4; border-radius: 6px" />
                                     @endif
                                 </td>
 

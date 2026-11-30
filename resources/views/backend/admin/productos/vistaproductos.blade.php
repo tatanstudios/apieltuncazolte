@@ -59,7 +59,7 @@
     .preview-imagen img {
         width: 100%;
         height: 100%;
-        object-fit: cover;
+        object-fit: contain;
         display: none;
     }
     .preview-imagen.con-imagen img { display: block; }
