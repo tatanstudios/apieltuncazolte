@@ -8,6 +8,7 @@ use App\Models\BloqueSlider;
 use App\Models\Categorias;
 use App\Models\Producto;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -303,11 +304,87 @@ class CategoriasController extends Controller
 
         if($info = Producto::where('id', $request->id)->first()){
 
-            $cate = Categorias::orderBy('nombre')->get();
+            // Posición real (1..N) del producto dentro de su categoría
+            $ids = Producto::where('id_categorias', $info->id_categorias)
+                ->orderBy('posicion')->orderBy('id')->pluck('id')->all();
+            $posicionActual = array_search($info->id, $ids);
+            $posicionActual = $posicionActual === false ? count($ids) : $posicionActual + 1;
 
-            return ['success' => 1, 'producto' => $info, 'cate' => $cate];
+            return [
+                'success'  => 1,
+                'producto' => $info,
+                'posicion' => $posicionActual,
+                'cate'     => $this->listaCategorias(),
+            ];
         }else{
             return ['success' => 2];
+        }
+    }
+
+    /**
+     * Categorías agrupadas por bloque, con la cantidad de productos de cada una,
+     * para poder mover un producto de categoría y elegir su posición.
+     */
+    private function listaCategorias()
+    {
+        $bloques = BloqueServicios::orderBy('posicion')->get(['id', 'nombre']);
+
+        $categorias = Categorias::withCount('productos')
+            ->orderBy('posicion')
+            ->get(['id', 'id_bloque_servicios', 'nombre']);
+
+        $lista = [];
+        foreach ($bloques as $b) {
+            $lista[] = [
+                'bloque'     => $b->nombre,
+                'categorias' => $categorias->where('id_bloque_servicios', $b->id)->map(function ($c) {
+                    return ['id' => $c->id, 'nombre' => $c->nombre, 'total' => $c->productos_count];
+                })->values(),
+            ];
+        }
+
+        // Categorías cuyo bloque ya no existe
+        $huerfanas = $categorias->whereNotIn('id_bloque_servicios', $bloques->pluck('id'));
+        if ($huerfanas->count() > 0) {
+            $lista[] = [
+                'bloque'     => 'Sin bloque',
+                'categorias' => $huerfanas->map(function ($c) {
+                    return ['id' => $c->id, 'nombre' => $c->nombre, 'total' => $c->productos_count];
+                })->values(),
+            ];
+        }
+
+        return $lista;
+    }
+
+    /**
+     * Inserta el producto en la posición indicada de su categoría y
+     * renumera (1..N) todos los productos de esa categoría.
+     */
+    private function colocarProducto(Producto $producto, $idCategoria, $posicion)
+    {
+        $ids = Producto::where('id_categorias', $idCategoria)
+            ->where('id', '!=', $producto->id)
+            ->orderBy('posicion')->orderBy('id')
+            ->pluck('id')->all();
+
+        $posicion = max(1, min((int) $posicion, count($ids) + 1));
+        array_splice($ids, $posicion - 1, 0, [$producto->id]);
+
+        foreach ($ids as $i => $id) {
+            Producto::where('id', $id)->update(['posicion' => $i + 1]);
+        }
+    }
+
+    /** Renumera (1..N) los productos de una categoría respetando su orden actual. */
+    private function renumerarCategoria($idCategoria)
+    {
+        $ids = Producto::where('id_categorias', $idCategoria)
+            ->orderBy('posicion')->orderBy('id')
+            ->pluck('id')->all();
+
+        foreach ($ids as $i => $id) {
+            Producto::where('id', $id)->update(['posicion' => $i + 1]);
         }
     }
 
@@ -316,13 +393,18 @@ class CategoriasController extends Controller
     public function editarProductos(Request $request)
     {
         $request->validate([
-            'id'     => 'required',
-            'nombre' => 'required',
+            'id'          => 'required',
+            'nombre'      => 'required',
+            'idcategoria' => 'nullable|integer|exists:categorias,id',
+            'posicion'    => 'nullable|integer|min:1',
         ]);
 
         // imagen, precio
 
         $producto = Producto::findOrFail($request->id);
+
+        $categoriaAnterior = $producto->id_categorias;
+        $categoriaNueva    = $request->idcategoria ?: $categoriaAnterior;
 
         // Validar: quiere usar imagen pero no tiene ninguna
         if (!$request->hasFile('imagen') && $producto->imagen === null && $request->cbimagen == 1) {
@@ -347,18 +429,36 @@ class CategoriasController extends Controller
             }
         }
 
-        $producto->update([
-            'nombre'         => $request->nombre,
-            'descripcion'    => $request->descripcion,
-            'precio'         => $request->precio,
-            'activo'         => $request->cbactivo,
-            'utiliza_nota'   => $request->cbnota,
-            'nota'           => $request->nota,
-            'utiliza_imagen' => $nombreFoto ? $request->cbimagen : ($producto->imagen ? $request->cbimagen : 0),
-            'imagen'         => $nombreFoto ?? $producto->imagen,
-        ]);
+        DB::transaction(function () use ($request, $producto, $nombreFoto, $categoriaAnterior, $categoriaNueva) {
 
-        return ['success' => 1];
+            $producto->update([
+                'id_categorias'  => $categoriaNueva,
+                'nombre'         => $request->nombre,
+                'descripcion'    => $request->descripcion,
+                'precio'         => $request->precio,
+                'activo'         => $request->cbactivo,
+                'utiliza_nota'   => $request->cbnota,
+                'nota'           => $request->nota,
+                'utiliza_imagen' => $nombreFoto ? $request->cbimagen : ($producto->imagen ? $request->cbimagen : 0),
+                'imagen'         => $nombreFoto ?? $producto->imagen,
+            ]);
+
+            // Cambio de lugar: categoría y/o posición
+            if ($request->filled('posicion') || $categoriaNueva != $categoriaAnterior) {
+                // Si cambia de categoría y no se indicó posición, va al final
+                $posicion = $request->filled('posicion') ? $request->posicion : PHP_INT_MAX;
+                $this->colocarProducto($producto, $categoriaNueva, $posicion);
+
+                if ($categoriaNueva != $categoriaAnterior) {
+                    $this->renumerarCategoria($categoriaAnterior);
+                }
+            }
+        });
+
+        return [
+            'success' => 1,
+            'movido'  => $categoriaNueva != $categoriaAnterior ? 1 : 0,
+        ];
     }
 
 
@@ -366,17 +466,16 @@ class CategoriasController extends Controller
 
     public function ordenarProductos(Request $request){
 
-        $tasks = Producto::all();
-
-        foreach ($tasks as $task) {
-            $id = $task->id;
-
-            foreach ($request->order as $order) {
-                if ($order['id'] == $id) {
-                    $task->update(['posicion' => $order['posicion']]);
-                }
-            }
+        if (!is_array($request->order)) {
+            return ['success' => 0];
         }
+
+        DB::transaction(function () use ($request) {
+            foreach ($request->order as $order) {
+                Producto::where('id', $order['id'])->update(['posicion' => (int) $order['posicion']]);
+            }
+        });
+
         return ['success' => 1];
     }
 

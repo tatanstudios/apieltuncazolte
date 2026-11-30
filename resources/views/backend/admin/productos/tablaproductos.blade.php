@@ -19,7 +19,7 @@
                         @foreach($productos as $dato)
                             <tr class="row1" data-id="{{ $dato->id }}">
 
-                                <td class="text-center">{{ $dato->posicion }}</td>
+                                <td class="text-center" style="white-space: nowrap"><i class="fas fa-grip-vertical handle-orden" title="Arrastrar para mover"></i>{{ $loop->iteration }}</td>
                                 <td>{{ $dato->nombre }}</td>
                                 <td class="text-center">
                                     @if($dato->activo == 0)
@@ -67,7 +67,17 @@
         $( "#tablecontents" ).sortable({
             items: "tr",
             cursor: 'move',
-            opacity: 0.6,
+            opacity: 0.8,
+            cancel: "button, a, input",
+            // mantener el ancho de las celdas mientras se arrastra
+            helper: function(e, tr) {
+                var originales = tr.children();
+                var helper = tr.clone();
+                helper.children().each(function(i) {
+                    $(this).width(originales.eq(i).width());
+                });
+                return helper;
+            },
             update: function() {
                 sendOrderToServer();
             }
