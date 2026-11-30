@@ -311,12 +311,7 @@ return [
             'target' => 'frameprincipal',
             'icon' => 'far fa-fw fa-circle',
         ],
-        [
-            'text' => 'Listado de Clientes',
-            'route' => 'index.clientes.listado',
-            'target' => 'frameprincipal',
-            'icon' => 'far fa-fw fa-circle',
-        ],
+        // Listado de Clientes oculto (ruta sigue activa: index.clientes.listado)
         [
             'text' => 'Configuración',
             'icon' => 'far fa-fw fa-edit',
